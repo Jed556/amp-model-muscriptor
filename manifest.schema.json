@@ -1,0 +1,263 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AMP model catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "protocolVersion",
+    "templateVersion",
+    "id",
+    "name",
+    "version",
+    "defaultModel",
+    "models"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "protocolVersion": {
+      "const": 1
+    },
+    "templateVersion": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "defaultModel": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "engine",
+          "revision",
+          "license",
+          "capabilities"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "engine": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "\\S"
+          },
+          "fileName": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,159}$"
+          },
+          "downloadUrl": {
+            "type": "string",
+            "pattern": "^https://[^\\s]+$",
+            "maxLength": 2048
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "license": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "url",
+              "attribution",
+              "noticeUrl"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "\\S"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https://[^\\s]+$",
+                "maxLength": 2048
+              },
+              "attribution": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "\\S"
+              },
+              "noticeUrl": {
+                "type": "string",
+                "pattern": "^https://[^\\s]+$",
+                "maxLength": 2048
+              }
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "progressive",
+              "pause",
+              "resume",
+              "cancel",
+              "instrumentTargeting"
+            ],
+            "properties": {
+              "progressive": {
+                "type": "boolean"
+              },
+              "pause": {
+                "type": "boolean"
+              },
+              "resume": {
+                "type": "boolean"
+              },
+              "cancel": {
+                "type": "boolean"
+              },
+              "instrumentTargeting": {
+                "type": "boolean"
+              }
+            }
+          },
+          "localPath": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,159}$",
+            "description": "A sibling file in a local add-on. Never resolved as a download."
+          },
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https?://[^\\s]+$"
+          },
+          "input": {
+            "const": "pcm-f32le-16000-mono"
+          },
+          "privacy": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "\\S",
+            "description": "Plain text shown before a hosted upload."
+          },
+          "retention": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "\\S",
+            "description": "Explain what the service keeps and for how long."
+          },
+          "instruments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "\\S"
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "localPath": false,
+              "fileName": true,
+              "bytes": true,
+              "sha256": true,
+              "downloadUrl": true,
+              "endpoint": false,
+              "privacy": false,
+              "retention": false,
+              "input": false,
+              "instruments": false
+            },
+            "required": [
+              "fileName",
+              "downloadUrl",
+              "bytes",
+              "sha256"
+            ]
+          },
+          {
+            "properties": {
+              "localPath": true,
+              "fileName": false,
+              "bytes": true,
+              "sha256": true,
+              "downloadUrl": false,
+              "endpoint": false,
+              "privacy": false,
+              "retention": false,
+              "input": false,
+              "instruments": false
+            },
+            "required": [
+              "localPath",
+              "bytes",
+              "sha256"
+            ]
+          },
+          {
+            "properties": {
+              "localPath": false,
+              "fileName": false,
+              "bytes": false,
+              "sha256": false,
+              "downloadUrl": false,
+              "endpoint": true,
+              "privacy": true,
+              "retention": true,
+              "input": true,
+              "instruments": true
+            },
+            "required": [
+              "endpoint",
+              "input"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

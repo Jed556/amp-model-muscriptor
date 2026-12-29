@@ -1,0 +1,18 @@
+{
+  "name": "amp-model-default",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/manifest.mjs build",
+    "validate": "node scripts/manifest.mjs validate",
+    "test": "node --test",
+    "bump": "node scripts/bump-version.mjs --preview"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
+  }
+}
