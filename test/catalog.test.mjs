@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { targets, packageName, workerArchive, verifyWorkers } from '../scripts/workers.mjs';
 import { copyFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,7 +15,9 @@ const { manifest } = catalog;
 const model = manifest.models[0];
 const version = pkg.version;
 const tag = 'v' + version;
-const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/' + tag, GITHUB_SHA: 'a'.repeat(40) };
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/' + tag, GITHUB_SHA: 'a'.repeat(40),
+  GITHUB_REPOSITORY: 'owner/catalog', AMP_MODEL_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', PUBLISH: 'true' };
 
 test('catalog validates against the template, including strict paths and unique IDs', async () => {
@@ -34,6 +38,41 @@ test('catalog validates against the template, including strict paths and unique 
   assert.throws(() => validate({ ...disk, defaultModel: 'missing' }));
   assert.throws(() => validate({ ...disk, models: [...disk.models, model] }));
   await assert.rejects(verifyBytes(model, [Buffer.from('wrong')]), /SHA-256/);
+});
+
+test('dettato validates the same input and controls as AMP', () => {
+  const doc = structuredClone(manifest);
+  const entry = doc.models[0];
+  entry.engine = 'dettato.cpp';
+  entry.input = 'pcm-f32le-44100-mono';
+  entry.fileName = 'dettato.gguf';
+  const flags = ['progressive', 'pause', 'resume'];
+  for (const flag of flags) entry.capabilities[flag] = false;
+  validate(doc);
+  for (const flag of flags) {
+    entry.capabilities[flag] = true;
+    assert.throws(() => validate(doc), /dettato/);
+    entry.capabilities[flag] = false;
+  }
+  entry.input = 'pcm-f32le-16000-mono';
+  assert.throws(() => validate(doc), /44.1 kHz/);
+});
+
+test('native instruments accept runtime discovery, restrictions and older catalogs', () => {
+  const doc = structuredClone(manifest);
+  const entry = doc.models[0];
+  entry.capabilities.instrumentTargeting = true;
+  for (const list of [undefined, 'all', ['acoustic_piano', 'drums']]) {
+    entry.instruments = list;
+    validate(doc);
+  }
+  for (const list of ['piano', [], ['a', 'a'], ['Uppercase'], ['a'.repeat(65)]]) {
+    entry.instruments = list;
+    assert.throws(() => validate(doc));
+  }
+  entry.instruments = 'all';
+  entry.capabilities.instrumentTargeting = false;
+  assert.throws(() => validate(doc), /targeting support/);
 });
 
 test('catalog bumps leave the revision and content unchanged', async () => {
@@ -83,10 +122,39 @@ test('reject missing release attachments and checksum mismatch before publicatio
   const bad = { ...model, fileName: 'absent.txt', releaseAsset: true };
   for (const key of ['bytes','sha256','downloadUrl']) delete bad[key];
   await assert.rejects(prepare({ ...manifest, models:[bad] }, version,'test/demo',join(root,'assets')), /ENOENT/);
-  const wrong = structuredClone(manifest);
-  wrong.models[0].sha256 = '0'.repeat(64);
-  await assert.rejects(publish({ ...catalog, manifest:wrong }, env, () => assert.fail('should not publish'),
-    async () => [Buffer.from('different')]), /SHA-256/);
+  await assert.rejects(publish(catalog, env, () => assert.fail('should not publish')), /Missing or mismatched worker/);
+});
+
+test('the release packages one signed worker per engine and target, with separate ZIP and worker digests', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'amp-package-test-'));
+  t.after(() => rm(dir, { recursive:true, force:true }));
+  const target = targets[0];
+  const exe = join(dir, 'test-worker');
+  const notice = join(dir, 'notice.txt');
+  await writeFile(exe, 'standalone binary fixture');
+  await writeFile(notice, 'licence fixture');
+  const path = join(dir, packageName(model.engine, target));
+  workerArchive(target, path, exe, notice);
+  const duplicate = { ...model, id:'second', fileName:'second.gguf' };
+  const source = { ...manifest, defaultModel:model.id, models:[model, duplicate] };
+  const options = {directory:dir, targets:[target], signingKey:env.AMP_MODEL_SIGNING_KEY};
+  await assert.rejects(prepare(source, version, env.GITHUB_REPOSITORY, dir, {...options, signingKey:''}), /SIGNING_KEY/);
+  const prepared = await prepare(source, version, env.GITHUB_REPOSITORY, dir, options);
+  assert.deepEqual(prepared.files, [path]);
+  const [first, second] = prepared.manifest.models;
+  assert.deepEqual(first.packages, second.packages);
+  const bundle = first.packages[target];
+  assert.notEqual(bundle.sha256, bundle.workerSha256);
+  assert.equal(bundle.workerBytes, Buffer.byteLength('standalone binary fixture'));
+  const message = ['AMP-WORKER-1', target, model.engine, model.input ?? 'pcm-f32le-16000-mono', bundle.workerSha256].join('\n');
+  assert.ok(verify(null, Buffer.from(message), publicKey, Buffer.from(bundle.signature, 'base64')));
+  assert.throws(() => verifyWorkers(prepared.manifest, [], env.GITHUB_REPOSITORY, env.AMP_MODEL_SIGNING_KEY), /Missing/);
+  for (const change of [{bytes:0}, {workerBytes:268435457}, {workerSha256:'abc'}, {signature:'invalid'},
+    {downloadUrl:'http://example.org/helper.zip'}, {command:'wrong'}]) {
+    const bad = structuredClone(prepared.manifest);
+    Object.assign(bad.models[0].packages[target],change);
+    assert.throws(() => validate(bad));
+  }
 });
 
 test('tag and manual releases both verify the draft before publishing', async t => {
@@ -98,10 +166,19 @@ test('tag and manual releases both verify the draft before publishing', async t 
   await writeFile(fixture, 'validation fixture');
   const attachment = { ...model, fileName: 'example.gguf', releaseAsset:true };
   for (const key of ['bytes','sha256','downloadUrl']) delete attachment[key];
-  const { manifest: staged } = await prepare({ ...manifest, defaultModel:model.id, models:[attachment] },
-    version, 'owner/catalog', dir);
+  for (const target of targets) {
+    workerArchive(target, join(dir, packageName(model.engine, target)), fixture);
+  }
+  const { manifest: staged, files } = await prepare({ ...manifest, defaultModel:model.id, models:[attachment] },
+    version, env.GITHUB_REPOSITORY, dir, {directory:dir, targets, signingKey:env.AMP_MODEL_SIGNING_KEY});
   await writeFile(source, JSON.stringify(staged));
-  const sample = { path: source, staged:[fixture], manifest:staged };
+  const sample = { path: source, staged:files, manifest:staged };
+  for (const [field, message] of [['sha256', /SHA-256/], ['workerSha256', /signature/], ['bytes', /mismatch/]]) {
+    const bad = structuredClone(staged);
+    if (field === 'sha256') bad.models[0].sha256 = '0'.repeat(64);
+    else bad.models[0].packages[targets[0]][field] = field === 'bytes' ? 12 : '0'.repeat(64);
+    await assert.rejects(publish({ ...sample, manifest:bad }, env, () => assert.fail('should not publish')), message);
+  }
   await assert.rejects(publish({ ...sample, path:catalog.path }, env, () => assert.fail('stale draft')), /Stale/);
   for (const context of [env, manual]) {
     for (const mode of ['valid','missing','corrupt','stable','prerelease']) {
@@ -116,10 +193,10 @@ test('tag and manual releases both verify the draft before publishing', async t 
           assert.ok(args.includes('--notes'));
         }
         if (args[1] === 'view') return JSON.stringify({ tagName:tag, isDraft:mode !== 'stable',
-          isPrerelease:mode === 'prerelease', assets: mode === 'missing' ? [] : [{},{}] });
+          isPrerelease:mode === 'prerelease', assets: mode === 'missing' ? [] : Array(files.length+1).fill({}) });
         if (args[1] === 'download') {
           const dir = args.at(-1);
-          for (const f of [source,fixture]) copyFileSync(mode === 'corrupt' ? fixture : f, join(dir,basename(f)));
+          for (const f of [source,...files]) copyFileSync(mode === 'corrupt' && f.endsWith('.zip') ? fixture : f, join(dir,basename(f)));
         }
       };
       if (mode === 'valid') {

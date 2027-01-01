@@ -1,12 +1,13 @@
 {
-  "name": "amp-model-default",
-  "version": "0.1.0",
+  "name": "amp-model-muscriptor",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "build:workers": "node scripts/build-workers.mjs",
     "build": "node scripts/manifest.mjs build",
     "validate": "node scripts/manifest.mjs validate",
     "test": "node --test",

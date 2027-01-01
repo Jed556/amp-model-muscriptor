@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   validate:
+    outputs:
+      native: ${{ steps.catalog.outputs.native }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,10 +32,67 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run validate
+      - id: catalog
+        run: node -e "require('fs').appendFileSync(process.env.GITHUB_OUTPUT,'native='+require('./catalog.json').models.some(m=>!m.endpoint)+'\n')"
+        shell: bash
+
+  workers:
+    needs: validate
+    if: ((github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')) && needs.validate.outputs.native == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Install Linux compiler tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 llvm-19 ninja-build libvulkan1
+          echo 'CC=/usr/lib/llvm-19/bin/clang' >> "$GITHUB_ENV"
+          echo 'CXX=/usr/lib/llvm-19/bin/clang++' >> "$GITHUB_ENV"
+      - name: Stage the pinned Vulkan compiler
+        if: runner.os != 'macOS'
+        run: node scripts/stage-vulkan-sdk.mjs
+      - name: Build and probe the MuScriptor worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          case "$RUNNER_OS" in
+            Windows)
+              llvm="$(cygpath -u "$RUNNER_TEMP")/amp-llvm"
+              node scripts/stage-windows-llvm.mjs "$llvm"
+              export PATH="$llvm/bin:$PATH"
+              args+=(--gpu --variants)
+              ;;
+            Linux) args+=(--gpu --variants) ;;
+            macOS)
+              command -v ninja || brew install ninja
+              if [[ "$(uname -m)" == arm64 ]]; then args+=(--gpu); fi
+              ;;
+          esac
+          node scripts/build-workers.mjs "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workers-${{ matrix.os }}
+          path: dist/workers/*.zip
+          if-no-files-found: error
 
   publish:
-    needs: validate
-    if: (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
+    needs: [validate, workers]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      (needs.workers.result == 'success' || needs.validate.outputs.native == 'false') &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,6 +105,12 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        if: needs.validate.outputs.native == 'true'
+        with:
+          pattern: workers-*
+          merge-multiple: true
+          path: dist/workers
       - name: Check release target
         shell: bash
         run: |
@@ -54,8 +119,9 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/$version"; then
             test "$(git rev-parse "$version^{commit}")" = "$(git rev-parse HEAD)"
           fi
-      - name: Build, verify model bytes, publish verified draft
+      - name: Sign worker metadata, verify model bytes and publish verified draft
         env:
+          AMP_MODEL_SIGNING_KEY: ${{ secrets.AMP_MODEL_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ inputs.publish }}
         run: node scripts/release.mjs

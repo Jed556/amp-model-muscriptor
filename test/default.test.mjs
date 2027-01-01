@@ -4,12 +4,16 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prepare, root, pkg } from '../scripts/manifest.mjs';
 
-test('Default selects Medium and matches the pinned NeuralNote source', async () => {
+test('MuScriptor preserves its pinned model identities', async () => {
   const source = JSON.parse(await readFile(join(root,'catalog.json'), 'utf8'));
-  const { manifest, files } = await prepare(source, pkg.version, 'Jed556/amp-model-default', join(root,'assets'));
+  const { manifest, files } = await prepare(source, pkg.version, 'Jed556/amp-model-muscriptor', join(root,'assets'));
   assert.equal(files.length, 0);
+  assert.equal(manifest.id, 'muscriptor');
+  assert.equal(manifest.name, 'MuScriptor');
   assert.equal(manifest.defaultModel, 'medium');
   assert.deepEqual(manifest.models.map(m => m.id), ['small', 'medium', 'large']);
+  assert.deepEqual(manifest.models.map(m => m.name), ['MuScriptor Small', 'MuScriptor Medium', 'MuScriptor Large']);
+  assert.ok(manifest.models.every(m => m.instruments === 'all' && m.capabilities.instrumentTargeting));
   const revision = 'd7045f94e8b19427f4ff9542975035e66596e51c';
   const expected = {
   "small": [
@@ -27,6 +31,7 @@ test('Default selects Medium and matches the pinned NeuralNote source', async ()
 };
   for (const m of manifest.models) {
     assert.equal(m.engine,'muscriptor.cpp');
+    assert.equal(m.input,'pcm-f32le-16000-mono');
     assert.equal(m.revision,revision);
     assert.equal(m.fileName,'muscriptor-' + m.id + '-f16.gguf');
     assert.equal(m.downloadUrl,'https://huggingface.co/DamRsn/muscriptor-gguf/resolve/' + revision + '/v1/' + m.fileName);

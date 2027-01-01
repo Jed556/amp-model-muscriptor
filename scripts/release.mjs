@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, fingerprint, pkg, validate, verifyBytes } from './manifest.mjs';
+import { targets, verifyWorkers } from './workers.mjs';
 
 export function releaseEvent(env, version) {
   const tag = 'v' + version;
@@ -36,7 +37,10 @@ async function remoteStream(downloadUrl) {
   throw Error('Too many redirects');
 }
 
-const cli = args => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const cli = args => {
+  const { AMP_MODEL_SIGNING_KEY, ...env } = process.env;
+  return execFileSync('gh', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+};
 export async function publish(catalog, env, gh = cli, download = remoteStream) {
   const { manifest, path, staged } = catalog;
   const tag = releaseEvent(env, manifest.version);
@@ -46,6 +50,7 @@ export async function publish(catalog, env, gh = cli, download = remoteStream) {
     throw Error('Release manifest must match this package version');
   }
   validate(manifest, { published: true });
+  verifyWorkers(manifest, staged, env.GITHUB_REPOSITORY, env.AMP_MODEL_SIGNING_KEY);
   const attached = new Map(staged.map(file => [basename(file), file]));
   for (const model of manifest.models) {
     if (model.endpoint) continue;
@@ -82,7 +87,7 @@ export async function publish(catalog, env, gh = cli, download = remoteStream) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const tag = releaseEvent(process.env, pkg.version);
-  const catalog = await build();
+  const catalog = await build(undefined, tag ? targets : null);
   if (tag) await publish(catalog, process.env);
   else console.log('Validation only. No tags or releases created.');
 }

@@ -1,6 +1,6 @@
 # MuScriptor models for Auto MIDI Player
 
-This catalog provides MuScriptor Small, Medium and Large for Auto MIDI Player. The release manifest links to the original [MuScriptor GGUF repository](https://huggingface.co/DamRsn/muscriptor-gguf/tree/d7045f94e8b19427f4ff9542975035e66596e51c/v1) at the revision used by [NeuralNote](https://github.com/DamRsn/NeuralNote/blob/v2.2.1/Lib/Model/ModelManifest.h).
+Choose a size in **Transcription → Models** to download the signed worker and [GGUF weights](https://huggingface.co/DamRsn/muscriptor-gguf/tree/d7045f94e8b19427f4ff9542975035e66596e51c/v1). All three sizes use the same worker. The manifest uses `"instruments": "all"` so AMP asks the worker for its supported instrument groups.
 
 | Model | Size in bytes | File |
 | --- | ---: | --- |
@@ -8,23 +8,37 @@ This catalog provides MuScriptor Small, Medium and Large for Auto MIDI Player. T
 | MuScriptor Medium (default) | 618,442,496 | `muscriptor-medium-f16.gguf` |
 | MuScriptor Large | 2,739,142,176 | `muscriptor-large-f16.gguf` |
 
-The [notice](NOTICE.md) and [CC BY-NC 4.0 terms](WEIGHTS-LICENSE.txt) apply to the weights. MuScriptor is by Mirelo and Kyutai. Damien Ronssin converted the weights to GGUF with float16 precision.
+MuScriptor uses 16 kHz mono audio. The [notice](NOTICE.md) and [CC BY-NC 4.0 terms](WEIGHTS-LICENSE.txt) apply to the MuScriptor weights by Mirelo and Kyutai. Damien Ronssin converted the weights to GGUF with float16 precision.
 
-The [latest stable manifest](https://github.com/Jed556/amp-model-muscriptor/releases/latest/download/manifest.json) lists the three MuScriptor models. For an offline test, place the verified weight file beside the locally generated `manifest.json`. Select an alternate location with `amp-convert --catalog <path-to-manifest.json>`.
+AMP checks the [latest stable manifest](https://github.com/Jed556/amp-model-muscriptor/releases/latest/download/manifest.json), verifies the package signature and file hashes, and installs files under `Models/MuScriptor/`. Once installed, transcription works offline.
 
 ## Check the live catalog
 
-Open **Transcription → Models → Refresh now** in [Auto MIDI Player](https://github.com/Jed556/AutoMidiPlayer). This fetches the release manifest without downloading any model weights. AMP checks for updates according to your model catalog refresh setting.
+By default, [Auto MIDI Player](https://github.com/Jed556/AutoMidiPlayer) checks the release manifest every time you open **Transcription**. Change the interval under **Settings → MIDI Transcription → Model catalog refresh interval**. Choose **Transcription → Models → Refresh now** to check immediately. These checks download only the manifest.
 
-AMP includes an offline copy of the catalog. To confirm a live fetch, open the Models folder from Settings and inspect `last-check.json` beside the MuScriptor manifest. After a successful check, `lastSuccess` matches the latest `lastAttempt` and `error` is empty. If the menu says **Using saved catalog**, the refresh failed and the previous catalog is still available.
+AMP includes an offline copy of the catalog. To confirm a live fetch, open the Models folder from Settings and inspect `MuScriptor/last-check.json`. After a successful check, `lastSuccess` matches the latest `lastAttempt` and `error` is empty. If the menu says **Using saved catalog**, the refresh failed and the previous catalog is still available.
 
 ## Check a packaged copy
 
-Start with **Transcription → Models** in a fresh test profile. Check that MuScriptor Medium is selected and no weights are installed. Download just one model and open your own recording. With the network disconnected, choose **Transcribe**, review the result and export a MIDI file. Compare the model credit in **About → Licenses → AI Models** with this catalog. A missing or stale manifest is different from a missing worker. Reinstall the desktop package if the worker is missing. Do not place executables in the Models folder.
+Start with **Transcription → Models** in a fresh test profile. Choose **MuScriptor Medium** in the list. Download the model and open your own recording. With the network disconnected, choose **Transcribe**, review the result and export a MIDI file. Compare the credit in **About → Licenses → AI Models** with this catalog. If the worker is missing, refresh the catalog and use the model download control to restore it.
+
+## Build the worker
+
+Use Node.js 22+, Python 3.10+, Git, CMake 3.24+, Ninja and a C++23 toolchain. On Windows use the Visual Studio C++ desktop workload. The [MuScriptor source](native/transcriber) comes from [Auto MIDI Player](https://github.com/Jed556/AutoMidiPlayer) and includes the [license](native/transcriber/LICENSE) and [third-party notices](native/transcriber/NOTICE.txt). The build verifies source revisions and probes the binary without downloading weights.
+
+```sh
+npm run build:workers
+```
+
+This prepares a host ZIP under `dist/workers/`. Add `-- --offline` to reuse verified sources under `target/`. For the Windows and Linux release settings use `-- --gpu --variants` with the Vulkan SDK and Clang toolchain from [the release workflow](.github/workflows/release.yml). The macOS build uses Metal on Apple silicon.
+
+Each ZIP holds a standalone `worker.exe` on Windows or `worker` elsewhere and a `NOTICE.txt` file. The release workflow builds one ZIP for each of Windows x64, Linux x64 and macOS x64 and arm64. The manifest lists the URL, byte count and SHA-256 of each ZIP and the size, SHA-256 and Ed25519 signature of its worker.
+
+To create a signing key explicitly, run `node scripts/create-signing-key.mjs` in a private directory using the absolute script path. Keep `.amp-model-signing.pem` offline and configure its full PEM as the protected `AMP_MODEL_SIGNING_KEY` release secret. Supply the single-line value in `.amp-model-signing.pub` to the AMP build in `AMP_MODEL_PUBLIC_KEYS` alongside any other trusted public keys, separated by commas. Never check in or distribute the private key. Release builds expose the secret only to the final packaging step. For a local check with a separate test key, set `AMP_MODEL_SIGNING_KEY` for `npm run build -- --workers` to include the host packages, or use `--release` for all four targets.
 
 ## Prepare a catalog
 
-Use Node.js 22 or newer. From this repository run
+Use Node.js 22 or newer and Python 3.10 or newer. From this repository run
 
 ```sh
 npm ci --ignore-scripts
@@ -39,11 +53,11 @@ A catalog version is independent of the template version, schema, protocol and e
 
 For an external model, supply a complete HTTPS `downloadUrl` pinned to a specific revision, `bytes` and the lowercase SHA-256. For an attachment, put the file in `assets/`, set `releaseAsset` to true, and omit those three fields. The build calculates them and uses the tagged release download URL. Set `GITHUB_REPOSITORY=owner/repository` for a local build under a different GitHub name. Each [GitHub release attachment](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) must be under 2 GiB. Use an external URL for larger models.
 
-Include the license, attribution and notice link for each entry. Declare the capabilities of the corresponding engine integration. Only enable features it can support. A catalog cannot install executable code or specify a shell command. AMP's first offline worker accepts MuScriptor GGUF files. The companion [amp-model-template](https://github.com/Jed556/amp-model-template) repository documents local files and API providers. AMP treats a linked copy of this catalog as a separate local add-on.
+The offline build writes a catalog without worker packages for validation and bundling. Publication requires every native engine package. The companion [amp-model-template](https://github.com/Jed556/amp-model-template) repository documents the native, local and hosted provider interfaces. Include the license, attribution and notice link for each model and declare only capabilities the engine supports.
 
 ## Version and release
 
 1. Push to `main` to run validation and the Discovery-style version bumper. Breaking changes, features and fixes advance the major, minor and patch numbers respectively. The bumper updates the package and lockfile per commit, skips bot and skip-CI commits, and pushes amended history using an explicit lease. Preview with `npm run bump -- <before-sha> <after-sha>`.
 2. Configure the repository-scoped GitHub App using the `VERSION_BUMP_APP_ID` and `VERSION_BUMP_APP_SLUG` variables and the `VERSION_BUMP_APP_PRIVATE_KEY` secret. The App needs permission to update contents and workflows, and to amend the branch. The bumper does not publish releases.
 3. Wait for the final versioned commit. Run the release workflow on `main` with **publish** enabled, or push its matching `vX.Y.Z` tag. A default manual run only validates. Branch pushes and bot updates never publish. Existing tags must point to the checked-out commit.
-4. The publish job builds from that commit, streams the exact model bytes to verify the expected hash and size, creates a GitHub draft with `manifest.json` and any attachments, then downloads and checks every draft asset before publishing. A failed draft check leaves the draft unpublished. Previous releases are never replaced.
+4. The publish job checks all four worker ZIPs, signs their metadata and verifies the external model bytes. It creates a GitHub draft with `manifest.json` and the ZIPs, then downloads and checks every draft asset before publishing. A failed draft check leaves the draft unpublished. Previous releases are never replaced.

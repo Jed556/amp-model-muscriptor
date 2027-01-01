@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { attachWorkers, hostTarget, targets } from './workers.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 const readJSON = async name => JSON.parse(await readFile(join(root, name), 'utf8'));
@@ -31,7 +32,7 @@ export function validate(manifest, { published = false } = {}) {
   let loopback;
   const localPackage = manifest.models.some(m => m.localPath || m.endpoint?.startsWith('http://'));
   for (const m of manifest.models) {
-    if ([manifest.name, m.name, m.engine, m.revision, m.privacy, m.retention, ...(m.instruments ?? [])]
+    if ([manifest.name, m.name, m.engine, m.revision, m.privacy, m.retention, ...(Array.isArray(m.instruments) ? m.instruments : [])]
       .some(label => /\p{Cc}/u.test(label))) throw Error('Model labels and terms cannot contain control characters');
     if (ids.has(m.id)) throw Error('Duplicate model ID');
     ids.add(m.id);
@@ -42,6 +43,7 @@ export function validate(manifest, { published = false } = {}) {
       }
       if (m.endpoint.startsWith('https://')) {
         if (localPackage) throw Error('A local package can only use a loopback service');
+        if (m.input !== 'pcm-f32le-16000-mono') throw Error('Hosted services require pcm-f32le-16000-mono');
         secureURL(m.endpoint);
         const url = new URL(m.endpoint);
         if (!url.hostname.includes('.') || /\.(?:localhost|local|internal)\.?$/.test(url.hostname) ||
@@ -63,17 +65,28 @@ export function validate(manifest, { published = false } = {}) {
       if (m.endpoint.includes('?') || /\/manifest\.json\/?$/.test(m.endpoint)) throw Error('Use the provider base URL');
       continue;
     }
+    if (m.instruments && !m.capabilities.instrumentTargeting) throw Error('Instruments require targeting support');
     if (m.localPath && published) throw Error('Local model links cannot be published');
     if (localPackage && (m.engine !== 'muscriptor.cpp' || m.bytes > 16 * 1024 ** 3)) {
       throw Error('Local weights must be MuScriptor GGUF files up to 16 GiB. Other engines need a local API');
     }
     if (m.downloadUrl) secureURL(m.downloadUrl);
+    for (const bundle of Object.values(m.packages ?? {})) secureURL(bundle.downloadUrl);
     const file = m.fileName ?? m.localPath;
     if (names.has(file.toLowerCase())) throw Error('Duplicate file name');
     if (file.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(file)
       || /^manifest\.json$/i.test(file)) throw Error('Reserved file name');
     names.add(file.toLowerCase());
-    if (m.engine === 'muscriptor.cpp' && !file.endsWith('.gguf')) throw Error('Expected GGUF weights');
+    if (['muscriptor.cpp', 'dettato.cpp'].includes(m.engine) && !file.endsWith('.gguf')) throw Error('Expected GGUF weights');
+    if (m.engine === 'muscriptor.cpp' && m.input && m.input !== 'pcm-f32le-16000-mono') {
+      throw Error('MuScriptor requires 16 kHz mono');
+    }
+    if (m.engine === 'dettato.cpp' && m.input !== 'pcm-f32le-44100-mono') {
+      throw Error('dettato requires 44.1 kHz mono');
+    }
+    if (m.engine === 'dettato.cpp' && (m.capabilities.progressive || m.capabilities.pause || m.capabilities.resume)) {
+      throw Error('dettato does not support progressive results, pause or resume');
+    }
   }
   if (!ids.has(manifest.defaultModel)) throw Error('Unknown defaultModel');
   return manifest;
@@ -98,10 +111,11 @@ export async function verifyBytes(model, stream) {
 
 // Only validation and publication use the local releaseAsset marker.
 // Published weights always have a complete, immutable download URL.
-export async function prepare(catalog, version, repository, assetsDir) {
+export async function prepare(catalog, version, repository, assetsDir, workers) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw Error('Expected owner/repository');
   const manifest = { ...structuredClone(catalog), version };
   const files = [];
+  const baseUrl = 'https://github.com/' + repository + '/releases/download/v' + version + '/';
   for (const m of manifest.models) {
     if (m.releaseAsset !== true) continue;
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,159}$/.test(m.fileName) ||
@@ -112,15 +126,18 @@ export async function prepare(catalog, version, repository, assetsDir) {
     if (!stat.isFile()) throw Error('Expected regular release attachment');
     if (stat.size >= 2 ** 31) throw Error('GitHub release files must be under 2 GiB. Use an external HTTPS downloadUrl.');
     const digest = await fingerprint(createReadStream(path));
-    Object.assign(m, digest, { downloadUrl: 'https://github.com/' + repository + '/releases/download/v' + version + '/' + m.fileName });
+    Object.assign(m, digest, { downloadUrl: baseUrl + m.fileName });
     delete m.releaseAsset;
     files.push(path);
   }
+  if (workers) files.push(...attachWorkers(manifest, workers.directory, workers.targets, baseUrl, workers.signingKey));
+  if (new Set(files.map(file => basename(file).toLowerCase())).size !== files.length) throw Error('Duplicate attachment name');
   return { manifest: validate(manifest, { published: true }), files };
 }
 
-export async function build(repository = process.env.GITHUB_REPOSITORY || 'Jed556/' + pkg.name) {
-  const { manifest, files } = await prepare(await readJSON('catalog.json'), pkg.version, repository, join(root, 'assets'));
+export async function build(repository = process.env.GITHUB_REPOSITORY || 'Jed556/' + pkg.name, requested = null) {
+  const workers = requested && { directory: join(root, 'dist/workers'), targets: requested };
+  const { manifest, files } = await prepare(await readJSON('catalog.json'), pkg.version, repository, join(root, 'assets'), workers);
   await mkdir(join(root, 'dist'), { recursive: true });
   const path = join(root, 'dist/manifest.json');
   await writeFile(path, JSON.stringify(manifest, null, 2) + '\n');
@@ -135,7 +152,9 @@ export async function build(repository = process.env.GITHUB_REPOSITORY || 'Jed55
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === 'build') {
-    const { path } = await build();
+    const flag = process.argv[3];
+    if (flag && !['--workers', '--release'].includes(flag)) throw Error('Expected --workers or --release');
+    const { path } = await build(undefined, flag === '--release' ? targets : flag ? [hostTarget()] : null);
     console.log('Validated and built', path);
   } else if (process.argv[2] === 'validate') {
     const file = process.argv[3] || join(root, 'dist/manifest.json');

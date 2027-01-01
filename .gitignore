@@ -1,3 +1,6 @@
 node_modules/
+.amp-model-signing.pem
+.amp-model-signing.pub
+target/
 dist/
 .bump-summary.json

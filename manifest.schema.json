@@ -171,7 +171,62 @@
             "pattern": "^https?://[^\\s]+$"
           },
           "input": {
-            "const": "pcm-f32le-16000-mono"
+            "type": "string",
+            "pattern": "^pcm-f32le-([4-9][0-9]{3}|[1-9][0-9]{4}|[12][0-9]{5}|3[0-7][0-9]{4}|38[0-3][0-9]{3}|384000)-mono$",
+            "description": "Mono float32 PCM at 4000â€“384000 Hz for native workers and loopback providers. Hosted providers require 16000 Hz."
+          },
+          "packages": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "x86_64-pc-windows-msvc",
+                "x86_64-unknown-linux-gnu",
+                "x86_64-apple-darwin",
+                "aarch64-apple-darwin"
+              ]
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "downloadUrl",
+                "bytes",
+                "sha256",
+                "workerBytes",
+                "workerSha256",
+                "signature"
+              ],
+              "properties": {
+                "downloadUrl": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s]+\\.zip$",
+                  "maxLength": 2048
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 268435456
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "workerBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 268435456
+                },
+                "workerSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "signature": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9+/]{86}==$"
+                }
+              }
+            }
           },
           "privacy": {
             "type": "string",
@@ -185,18 +240,7 @@
             "pattern": "\\S",
             "description": "Explain what the service keeps and for how long."
           },
-          "instruments": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 256,
-            "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "pattern": "\\S"
-            }
-          }
+          "instruments": true
         },
         "oneOf": [
           {
@@ -209,8 +253,11 @@
               "endpoint": false,
               "privacy": false,
               "retention": false,
-              "input": false,
-              "instruments": false
+              "input": true,
+              "packages": true,
+              "instruments": {
+                "$ref": "#/definitions/nativeInstruments"
+              }
             },
             "required": [
               "fileName",
@@ -229,8 +276,11 @@
               "endpoint": false,
               "privacy": false,
               "retention": false,
-              "input": false,
-              "instruments": false
+              "input": true,
+              "packages": false,
+              "instruments": {
+                "$ref": "#/definitions/nativeInstruments"
+              }
             },
             "required": [
               "localPath",
@@ -246,10 +296,22 @@
               "sha256": false,
               "downloadUrl": false,
               "endpoint": true,
+              "packages": false,
               "privacy": true,
               "retention": true,
               "input": true,
-              "instruments": true
+              "instruments": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "\\S"
+                }
+              }
             },
             "required": [
               "endpoint",
@@ -258,6 +320,25 @@
           }
         ]
       }
+    }
+  },
+  "definitions": {
+    "nativeInstruments": {
+      "anyOf": [
+        {
+          "const": "all"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 255,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          }
+        }
+      ]
     }
   }
 }
