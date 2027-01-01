@@ -5,12 +5,42 @@ Choose a size in **Transcription → Models** to download the signed worker and 
 | Model | Size in bytes | File |
 | --- | ---: | --- |
 | MuScriptor Small | 209,425,152 | `muscriptor-small-f16.gguf` |
-| MuScriptor Medium (default) | 618,442,496 | `muscriptor-medium-f16.gguf` |
+| MuScriptor Medium | 618,442,496 | `muscriptor-medium-f16.gguf` |
 | MuScriptor Large | 2,739,142,176 | `muscriptor-large-f16.gguf` |
 
 MuScriptor uses 16 kHz mono audio. The [notice](NOTICE.md) and [CC BY-NC 4.0 terms](WEIGHTS-LICENSE.txt) apply to the MuScriptor weights by Mirelo and Kyutai. Damien Ronssin converted the weights to GGUF with float16 precision.
 
 AMP checks the [latest stable manifest](https://github.com/Jed556/amp-model-muscriptor/releases/latest/download/manifest.json), verifies the package signature and file hashes, and installs files under `Models/MuScriptor/`. Once installed, transcription works offline.
+
+## Open in Auto MIDI Player
+
+Open AMP once, then paste one of these links into your browser’s address bar. A link without a size opens MuScriptor Medium. AMP starts with dettato when you open Transcribe without a link. Selecting a model does not download weights or send audio.
+
+MuScriptor Small
+
+```text
+automidiplayer://add-model?url=https%3A%2F%2Fgithub.com%2FJed556%2Famp-model-muscriptor&model=small
+```
+
+MuScriptor Medium
+
+```text
+automidiplayer://add-model?url=https%3A%2F%2Fgithub.com%2FJed556%2Famp-model-muscriptor&model=medium
+```
+
+MuScriptor Large
+
+```text
+automidiplayer://add-model?url=https%3A%2F%2Fgithub.com%2FJed556%2Famp-model-muscriptor&model=large
+```
+
+## Catalog icon
+
+Use a square PNG, JPEG or WebP up to 64 KiB. Place it in `assets/` and set `"icon": "icon.png"` beside the catalog’s `name` in `catalog.json`. Omit `icon` to use AMP’s fallback. The build embeds one base64 data URL in `manifest.json` for all models, so the icon works offline before the first download. It does not change worker signatures, model revisions or file hashes.
+
+In **Settings → Transcription Models**, drag models to reorder the menu or use the arrow keys on a drag handle. The eye hides a model without deleting it. A link to a hidden model offers **Manage models**. If a refresh fails, the row shows the error and a retry button.
+
+The [catalog image](assets/icon.png) is the [MuScriptor GitHub logo](https://github.com/muscriptor).
 
 ## Check the live catalog
 
@@ -47,7 +77,7 @@ npm run build
 npm run validate
 ```
 
-Edit `catalog.json`. The build writes `dist/manifest.json` with the catalog version from `package.json`. Generated files stay out of Git. Validate a different catalog with `npm run validate -- /path/to/manifest.json`. Validation checks `manifest.schema.json` and rules such as unique file names, valid default selection and HTTPS links. Local builds and tests do not fetch model weights.
+Edit `catalog.json`. The build writes `dist/manifest.json` with the version from `package.json` and prints a link for each model. Release notes include the same links using the publishing repository. Generated files stay out of Git. Validate a different catalog with `npm run validate -- /path/to/manifest.json`. Validation checks `manifest.schema.json` and rules such as unique file names, valid default selection and HTTPS links. Local builds and tests do not fetch model weights.
 
 A catalog version is independent of the template version, schema, protocol and each model's revision. Keep a model's ID, revision, byte count and SHA-256 stable when editing display text. Changing the release tag alone must not force another weights download. Keep model IDs unique and use a plain file name without directory components.
 

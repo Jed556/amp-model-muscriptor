@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import test from 'node:test';
-import { prepare, validate, verifyBytes, pkg, root, build } from '../scripts/manifest.mjs';
+import { prepare, validate, verifyBytes, modelLinks, pkg, root, build } from '../scripts/manifest.mjs';
 import { getCommitBumpType, isBotOrSkipCommit, resolveChronologicalVersion, versionContents } from '../scripts/bump-version.mjs';
 import { releaseEvent, publish } from '../scripts/release.mjs';
 
@@ -38,6 +38,45 @@ test('catalog validates against the template, including strict paths and unique 
   assert.throws(() => validate({ ...disk, defaultModel: 'missing' }));
   assert.throws(() => validate({ ...disk, models: [...disk.models, model] }));
   await assert.rejects(verifyBytes(model, [Buffer.from('wrong')]), /SHA-256/);
+});
+
+test('build embeds a shared icon without changing a model or staging an extra file', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'amp-model-icon-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const uri = 'data:image/png;base64,' + png;
+  await writeFile(join(dir, 'brand.png'), Buffer.from(png, 'base64'));
+  const draft = { ...manifest, icon: 'brand.png' };
+  const buildWith = icon => prepare({ ...draft, icon }, version, 'owner/catalog', dir);
+  const built = await buildWith(draft.icon);
+  assert.equal(built.manifest.icon, uri);
+  assert.deepEqual(built.manifest.models, manifest.models);
+  assert.deepEqual(built.files, []);
+  assert.equal((await buildWith(uri)).manifest.icon, uri);
+  assert.equal((await buildWith(undefined)).manifest.icon, undefined);
+  assert.equal(validate(draft).icon, 'brand.png');
+  assert.throws(() => validate(draft, { published: true }), /inline/);
+  for (const value of ['../brand.png', 'C:\\brand.png', 'CON.png', 'https://example.org/brand.png',
+    'data:image/svg+xml;base64,' + png, uri.replace('png', 'jpeg'), uri + 'X', 42]) {
+    await assert.rejects(buildWith(value), /icon/i);
+  }
+  await writeFile(join(dir, 'brand.png'), Buffer.alloc(65537));
+  await assert.rejects(buildWith('brand.png'), /64 KiB/);
+  await writeFile(join(dir, 'brand.png'), '<svg/>');
+  await assert.rejects(buildWith('brand.png'), /header/);
+});
+
+test('each model has a deep link to the publishing repository, including forks', () => {
+  const links = modelLinks(manifest, 'another-owner/amp-model-example');
+  assert.equal(links.length, manifest.models.length);
+  for (const [index, link] of links.entries()) {
+    const target = new URL(link);
+    assert.equal(target.protocol, 'automidiplayer:');
+    assert.equal(target.hostname, 'add-model');
+    assert.equal(target.searchParams.get('url'), 'https://github.com/another-owner/amp-model-example');
+    assert.equal(target.searchParams.get('model'), manifest.models[index].id);
+  }
+  assert.throws(() => modelLinks(manifest, 'owner/catalog&model=other'));
 });
 
 test('dettato validates the same input and controls as AMP', () => {
@@ -191,6 +230,7 @@ test('tag and manual releases both verify the draft before publishing', async t 
           assert.equal(args.includes('--verify-tag'), context === env);
           assert.ok(args.includes(source));
           assert.ok(args.includes('--notes'));
+          assert.ok(args[args.indexOf('--notes') + 1].includes(modelLinks(staged, context.GITHUB_REPOSITORY)[0]));
         }
         if (args[1] === 'view') return JSON.stringify({ tagName:tag, isDraft:mode !== 'stable',
           isPrerelease:mode === 'prerelease', assets: mode === 'missing' ? [] : Array(files.length+1).fill({}) });

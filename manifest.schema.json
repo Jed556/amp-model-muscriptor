@@ -34,6 +34,13 @@
       "maxLength": 200,
       "pattern": "\\S"
     },
+    "icon": {
+      "description": "Optional catalog image. Use a sibling file for a linked folder or an embedded PNG, JPEG or WebP for a published manifest.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 87407,
+      "pattern": "^(data:image/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}|[a-zA-Z0-9][a-zA-Z0-9_.-]{0,155}[.]([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]))$"
+    },
     "version": {
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"

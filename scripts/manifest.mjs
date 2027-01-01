@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { embedIcon, validateIcon } from './icons.mjs';
 import { attachWorkers, hostTarget, targets } from './workers.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
@@ -27,6 +28,7 @@ export function validate(manifest, { published = false } = {}) {
   if (!check(manifest)) {
     throw Error(check.errors.map(e => e.instancePath + ' ' + e.message).join('\n'));
   }
+  if (manifest.icon !== undefined) validateIcon(manifest.icon, published);
   const ids = new Set();
   const names = new Set();
   let loopback;
@@ -112,10 +114,11 @@ export async function verifyBytes(model, stream) {
 // Only validation and publication use the local releaseAsset marker.
 // Published weights always have a complete, immutable download URL.
 export async function prepare(catalog, version, repository, assetsDir, workers) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw Error('Expected owner/repository');
+  const repoUrl = repositoryUrl(repository);
   const manifest = { ...structuredClone(catalog), version };
+  if (catalog.icon !== undefined) manifest.icon = await embedIcon(catalog.icon, assetsDir);
   const files = [];
-  const baseUrl = 'https://github.com/' + repository + '/releases/download/v' + version + '/';
+  const baseUrl = repoUrl + '/releases/download/v' + version + '/';
   for (const m of manifest.models) {
     if (m.releaseAsset !== true) continue;
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,159}$/.test(m.fileName) ||
@@ -135,7 +138,22 @@ export async function prepare(catalog, version, repository, assetsDir, workers) 
   return { manifest: validate(manifest, { published: true }), files };
 }
 
-export async function build(repository = process.env.GITHUB_REPOSITORY || 'Jed556/' + pkg.name, requested = null) {
+const repositoryName = process.env.GITHUB_REPOSITORY || 'Jed556/' + pkg.name;
+
+function repositoryUrl(repository) {
+  if (!/^[\w-]+\/[\w.-]+$/.test(repository) || /^\.{1,2}$/.test(repository.split('/')[1])) {
+    throw Error('Expected owner/repository');
+  }
+  return 'https://github.com/' + repository;
+}
+
+export function modelLinks(manifest, repository = repositoryName) {
+  const url = repositoryUrl(repository);
+  return manifest.models.map(({ id }) =>
+    'automidiplayer://add-model?' + new URLSearchParams({ url, model: id }));
+}
+
+export async function build(repository = repositoryName, requested = null) {
   const workers = requested && { directory: join(root, 'dist/workers'), targets: requested };
   const { manifest, files } = await prepare(await readJSON('catalog.json'), pkg.version, repository, join(root, 'assets'), workers);
   await mkdir(join(root, 'dist'), { recursive: true });
@@ -154,8 +172,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === 'build') {
     const flag = process.argv[3];
     if (flag && !['--workers', '--release'].includes(flag)) throw Error('Expected --workers or --release');
-    const { path } = await build(undefined, flag === '--release' ? targets : flag ? [hostTarget()] : null);
+    const { path, manifest } = await build(undefined, flag === '--release' ? targets : flag ? [hostTarget()] : null);
     console.log('Validated and built', path);
+    console.log(modelLinks(manifest).join('\n'));
   } else if (process.argv[2] === 'validate') {
     const file = process.argv[3] || join(root, 'dist/manifest.json');
     const manifest = validate(JSON.parse(await readFile(file, 'utf8')));

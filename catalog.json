@@ -4,6 +4,7 @@
   "templateVersion": "0.1.0",
   "id": "muscriptor",
   "name": "MuScriptor",
+  "icon": "icon.png",
   "defaultModel": "medium",
   "models": [
     {

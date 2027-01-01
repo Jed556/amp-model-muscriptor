@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build, fingerprint, pkg, validate, verifyBytes } from './manifest.mjs';
+import { build, fingerprint, modelLinks, pkg, validate, verifyBytes } from './manifest.mjs';
 import { targets, verifyWorkers } from './workers.mjs';
 
 export function releaseEvent(env, version) {
@@ -63,7 +63,12 @@ export async function publish(catalog, env, gh = cli, download = remoteStream) {
   if (JSON.stringify(manifest) !== JSON.stringify(disk)) throw Error('Stale staged manifest');
   const files = [path, ...staged];
   const create = ['release', 'create', tag, '--draft', '--title', tag, '--target', env.GITHUB_SHA];
-  create.push('--notes', manifest.name + ' model catalog ' + tag + '. See manifest.json for model revisions, downloads, and licenses.');
+  // GitHub filters custom URL schemes in Markdown anchors. Keep each link copyable.
+  create.push('--notes', [
+    manifest.name + ' model catalog ' + tag + '. See manifest.json for model revisions, downloads, and licenses.',
+    'Open Auto MIDI Player once, then paste a model link into your browser address bar. Review new sources in Add Custom.',
+    ...modelLinks(manifest, env.GITHUB_REPOSITORY).map(link => '```text\n' + link + '\n```'),
+  ].join('\n\n'));
   if (env.GITHUB_EVENT_NAME === 'push') create.push('--verify-tag');
   // Never replace existing releases or upload over an existing file.
   gh([...create, ...files]);
