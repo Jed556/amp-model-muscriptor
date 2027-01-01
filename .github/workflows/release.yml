@@ -66,7 +66,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          args=()
+          # Intel Macs need no flags. Bash 3.2 with nounset rejects an empty array.
+          args=(scripts/build-workers.mjs)
           case "$RUNNER_OS" in
             Windows)
               llvm="$(cygpath -u "$RUNNER_TEMP")/amp-llvm"
@@ -80,7 +81,7 @@ jobs:
               if [[ "$(uname -m)" == arm64 ]]; then args+=(--gpu); fi
               ;;
           esac
-          node scripts/build-workers.mjs "${args[@]}"
+          node "${args[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: workers-${{ matrix.os }}
